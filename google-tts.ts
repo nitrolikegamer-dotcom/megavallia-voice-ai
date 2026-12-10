@@ -25,47 +25,32 @@ async function googleAccessToken(): Promise<string> {
 export async function listGoogleVoices(languageCode: string): Promise<VoiceInfo[]> {
   const cached = voiceCache.get(languageCode);
   if (cached && cached.expiresAt > Date.now()) return cached.voices;
-
   const token = await googleAccessToken();
   const url = new URL('https://texttospeech.googleapis.com/v1/voices');
   url.searchParams.set('languageCode', languageCode);
   const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`Google voice list failed (${response.status}): ${detail.slice(0, 500)}`);
-  }
-  const body = (await response.json()) as { voices?: VoiceInfo[] };
-  const voices = (body.voices ?? []).filter((voice) => !voice.name.includes('Studio'));
-  voiceCache.set(languageCode, { voices, expiresAt: Date.now() + 60 * 60 * 1000 });
+  if (!response.ok) throw new Error(`Google voice list failed (${response.status}): ${(await response.text()).slice(0, 400)}`);
+  const body = await response.json() as { voices?: VoiceInfo[] };
+  const voices = (body.voices ?? []).filter(v => !v.name.includes('Studio'));
+  voiceCache.set(languageCode, { voices, expiresAt: Date.now() + 3600000 });
   return voices;
 }
 
 export async function synthesizeGoogleSpeech(input: {
-  text: string;
-  languageCode: string;
-  voiceName: string;
-  speakingRate: number;
+  text: string; languageCode: string; voiceName: string; speakingRate: number;
 }): Promise<Buffer> {
   const token = await googleAccessToken();
   const response = await fetch('https://texttospeech.googleapis.com/v1/text:synthesize', {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       input: { text: input.text },
       voice: { languageCode: input.languageCode, name: input.voiceName },
       audioConfig: { audioEncoding: 'MP3', speakingRate: input.speakingRate },
     }),
   });
-
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`Google speech generation failed (${response.status}): ${detail.slice(0, 500)}`);
-  }
-
-  const body = (await response.json()) as { audioContent?: string };
+  if (!response.ok) throw new Error(`Google speech failed (${response.status}): ${(await response.text()).slice(0, 400)}`);
+  const body = await response.json() as { audioContent?: string };
   if (!body.audioContent) throw new Error('Google returned no audio content.');
   return Buffer.from(body.audioContent, 'base64');
 }
